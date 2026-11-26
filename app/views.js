@@ -38,6 +38,10 @@ export function dashboard(state) {
     .map((c) => ({ ...c, spent: spent[c.id] || 0 }))
     .sort((a, b) => b.spent - a.spent)
     .slice(0, 5);
+  // Kategori yang paling mendekati batasnya — untuk tips di bawah.
+  const worst = state.categories
+    .map((c) => ({ name: c.name, pct: Math.round(((spent[c.id] || 0) / c.budget) * 100) }))
+    .sort((a, b) => b.pct - a.pct)[0];
   return `
   <div class="page-head">
     <h1>Dashboard — ${state.household.month}</h1>
@@ -92,7 +96,7 @@ export function dashboard(state) {
       <p style="margin-top:10px"><a href="#/tabungan">Lihat target tabungan &rarr;</a></p>
     </div>
   </div>
-  <div class="tip"><b>Tips bulan ini:</b> Sekolah Anak sudah memakai 92% anggarannya —
+  <div class="tip"><b>Tips bulan ini:</b> ${worst.name} sudah memakai ${worst.pct}% anggarannya —
      sisakan dana darurat sebelum menambah hiburan. Coba <a href="#/kalkulator">Kalkulator 50/30/20</a>
      untuk melihat pembagian ideal pemasukan Anda.</div>`;
 }

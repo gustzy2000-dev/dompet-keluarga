@@ -71,8 +71,11 @@ function wireTransactions() {
     const needle = (q.value || '').toLowerCase();
     const cat = sel.value;
     const rows = state.transactions.filter((t) => {
-      if (cat && t.cat !== cat && !(cat === 'pemasukan' && t.type === 'in')) return false;
-      if (cat === 'pemasukan' && t.type !== 'in') return false;
+      if (cat === 'pemasukan') {
+        if (t.type !== 'in') return false;
+      } else if (cat && t.cat !== cat) {
+        return false;
+      }
       if (needle && !t.desc.toLowerCase().includes(needle)) return false;
       return true;
     });
