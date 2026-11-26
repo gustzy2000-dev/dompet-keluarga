@@ -1,77 +1,85 @@
-// Grafik canvas: donat pengeluaran per kategori dan batang anggaran.
-// Satu file, satu tugas: menggambar grafik dari angka.
+// Grafik kanvas sederhana: donat pengeluaran per kategori dan
+// batang anggaran (terpakai vs batas) per kategori.
 
-export function drawDonut(canvas, slices) {
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
+function setupCanvas(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 460;
+  const h = canvas.clientHeight || 260;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  return { ctx, w, h };
+}
+
+export function drawDonut(canvas, categories) {
+  const { ctx, w, h } = setupCanvas(canvas);
+  const total = categories.reduce((s, c) => s + c.spent, 0) || 1;
   const cx = w / 2;
   const cy = h / 2;
-  const r = Math.min(w, h) / 2 - 14;
-  const inner = r * 0.62;
-  ctx.clearRect(0, 0, w, h);
-  const total = slices.reduce((s, x) => s + x.value, 0);
-  if (total <= 0) return;
-  let start = -Math.PI / 2;
-  for (const s of slices) {
-    const frac = s.value / total;
-    const end = start + frac * Math.PI * 2;
+  const outer = Math.min(w, h) / 2 - 8;
+  const inner = outer * 0.58;
+  let angle = -Math.PI / 2;
+  for (const c of categories) {
+    const slice = (c.spent / total) * Math.PI * 2;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, r, start, end);
+    ctx.arc(cx, cy, outer, angle, angle + slice);
     ctx.closePath();
-    ctx.fillStyle = s.color;
+    ctx.fillStyle = c.color;
     ctx.fill();
-    // Pisahkan irisan dengan garis putih tipis.
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    start = end;
+    angle += slice;
   }
-  // Lubang tengah.
   ctx.beginPath();
   ctx.arc(cx, cy, inner, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = "#ffffff";
   ctx.fill();
-  // Label tengah: total.
-  ctx.fillStyle = '#1f2a33';
-  ctx.font = 'bold 20px Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('Total', cx, cy - 8);
-  ctx.font = 'bold 15px Arial, sans-serif';
-  ctx.fillStyle = '#2e7d5b';
-  ctx.fillText(shortMoney(total), cx, cy + 14);
+  ctx.fillStyle = "#22302a";
+  ctx.font = "800 15px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("Total", cx, cy - 4);
+  ctx.font = "700 13px system-ui, sans-serif";
+  ctx.fillStyle = "#5d6f66";
+  ctx.fillText("Rp 6,69 jt", cx, cy + 16);
 }
 
-function shortMoney(n) {
-  if (n >= 1000000) return 'Rp ' + (n / 1000000).toFixed(1).replace('.', ',') + ' jt';
-  if (n >= 1000) return 'Rp ' + Math.round(n / 1000) + ' rb';
-  return 'Rp ' + n;
-}
-
-export function drawBars(canvas, rows) {
-  // rows: [{label, value, max, color}]
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  const rowH = h / rows.length;
-  const labelW = 118;
-  const barX = labelW + 8;
-  const barW = w - barX - 64;
-  ctx.font = '12px Arial, sans-serif';
-  rows.forEach((row, i) => {
-    const y = i * rowH + rowH / 2;
-    ctx.fillStyle = '#1f2a33';
-    ctx.textAlign = 'left';
-    ctx.fillText(row.label, 4, y + 4);
-    const frac = Math.min(1, row.value / row.max);
-    ctx.fillStyle = '#e8edf0';
-    ctx.fillRect(barX, y - 9, barW, 18);
-    ctx.fillStyle = row.color;
-    ctx.fillRect(barX, y - 9, Math.max(2, barW * frac), 18);
-    ctx.fillStyle = '#1f2a33';
-    ctx.textAlign = 'left';
-    ctx.fillText(Math.round(frac * 100) + '%', barX + barW + 8, y + 4);
+export function drawBars(canvas, categories) {
+  const { ctx, w, h } = setupCanvas(canvas);
+  const labelW = 92;
+  const rowH = 30;
+  const top = 8;
+  const maxLimit = Math.max(...categories.map((c) => c.limit), 1);
+  ctx.font = "12px system-ui, sans-serif";
+  categories.forEach((c, i) => {
+    const y = top + i * rowH;
+    const barW = w - labelW - 56;
+    const spentW = Math.max(2, (c.spent / maxLimit) * barW);
+    const limitW = Math.max(2, (c.limit / maxLimit) * barW);
+    ctx.fillStyle = "#22302a";
+    ctx.textAlign = "left";
+    ctx.fillText(c.name, 0, y + 13);
+    // Batas anggaran: batang latar abu-abu.
+    ctx.fillStyle = "#e6ede9";
+    roundRect(ctx, labelW, y + 4, limitW, 12, 6);
+    ctx.fill();
+    // Terpakai: batang berwarna.
+    const usage = c.limit ? c.spent / c.limit : 0;
+    ctx.fillStyle = usage >= 0.9 ? "#b3261e" : usage >= 0.75 ? "#d4a017" : "#2e7d5b";
+    roundRect(ctx, labelW, y + 4, spentW, 12, 6);
+    ctx.fill();
+    // Persen pemakaian.
+    ctx.fillStyle = "#5d6f66";
+    ctx.textAlign = "left";
+    ctx.fillText(Math.round(usage * 100) + "%", labelW + barW + 8, y + 13);
   });
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }

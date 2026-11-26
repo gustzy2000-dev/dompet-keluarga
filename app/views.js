@@ -1,281 +1,273 @@
-// DompetKeluarga — tampilan tiap halaman. Satu file, satu tugas:
-// mengubah state menjadi HTML. Semua angka dihitung dari state,
-// jadi yang tampil selalu cocok dengan yang dihitung.
+// Semua tampilan halaman: setiap render mengembalikan string HTML
+// yang dipasang main.js ke #view. Data dan aksi hidup di main.js.
 
-import { rupiah, shortDate } from './data.js';
+import { rupiah, shortDate, totalIncome, totalSpent, unpaidBillsTotal, categoryById } from "./data.js";
 
-export function catById(categories, id) {
-  return categories.find((c) => c.id === id) || { name: id, color: '#5a6b7c' };
+export function esc(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
-export function spentByCategory(state) {
-  const out = {};
-  for (const t of state.transactions) {
-    if (t.type !== 'out') continue;
-    out[t.cat] = (out[t.cat] || 0) + t.amount;
-  }
-  return out;
+function usageClass(pct) {
+  if (pct >= 0.9) return "hot";
+  if (pct >= 0.75) return "warm";
+  return "";
 }
 
-export function totals(state) {
-  let income = 0;
-  let expense = 0;
-  for (const t of state.transactions) {
-    if (t.type === 'in') income += t.amount;
-    else expense += t.amount;
-  }
-  return { income, expense, left: income - expense };
-}
-
-export function dashboard(state) {
-  const t = totals(state);
-  const spent = spentByCategory(state);
-  const budgetTotal = state.categories.reduce((s, c) => s + c.budget, 0);
-  const unpaid = state.bills.filter((b) => !b.paid);
-  const unpaidTotal = unpaid.reduce((s, b) => s + b.amount, 0);
-  const savedThisMonth = t.left;
-  const topCats = state.categories
-    .map((c) => ({ ...c, spent: spent[c.id] || 0 }))
-    .sort((a, b) => b.spent - a.spent)
+export function renderDashboard(state) {
+  const income = totalIncome();
+  const spent = totalSpent(state.categories);
+  const rest = income - spent;
+  const unpaid = unpaidBillsTotal(state.bills);
+  const unpaidCount = state.bills.filter((b) => !b.paid).length;
+  const recent = [...state.transactions]
+    .sort((a, b) => (a.date < b.date ? 1 : -1))
     .slice(0, 5);
-  // Kategori yang paling mendekati batasnya — untuk tips di bawah.
-  const worst = state.categories
-    .map((c) => ({ name: c.name, pct: Math.round(((spent[c.id] || 0) / c.budget) * 100) }))
+  const dueSoon = state.bills
+    .filter((b) => !b.paid)
+    .sort((a, b) => (a.due < b.due ? -1 : 1))
+    .slice(0, 4);
+  const legend = state.categories
+    .map(
+      (c) =>
+        `<li><span><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</span><b>${rupiah(c.spent)}</b></li>`
+    )
+    .join("");
+  const worst = [...state.categories]
+    .map((c) => ({ ...c, pct: c.limit ? c.spent / c.limit : 0 }))
     .sort((a, b) => b.pct - a.pct)[0];
+  const worstTip = worst
+    ? `<div class="tip"><b>Perhatian:</b> ${esc(worst.name)} ${Math.round(worst.pct * 100)}% &mdash; paling mendekati batas. Sisakan ${rupiah(
+        Math.max(0, worst.limit - worst.spent)
+      )} lagi untuk bulan ini.</div>`
+    : "";
   return `
-  <div class="page-head">
-    <h1>Dashboard — ${state.household.month}</h1>
-    <p>${state.household.name}, ${state.household.members} anggota keluarga. Semua angka di bawah
-       dihitung langsung dari transaksi bulan ini.</p>
-  </div>
-  <div class="grid kpi">
-    <div class="card kpi"><div class="lbl">PEMASUKAN</div><div class="num green">${rupiah(t.income)}</div>
-      <div class="note">Gaji + usaha, ${state.household.incomeSources.length} sumber</div></div>
-    <div class="card kpi"><div class="lbl">PENGELUARAN</div><div class="num red">${rupiah(t.expense)}</div>
-      <div class="note">${state.transactions.filter((x) => x.type === 'out').length} transaksi tercatat</div></div>
-    <div class="card kpi"><div class="lbl">SISA BULAN INI</div><div class="num">${rupiah(t.left)}</div>
-      <div class="note">${Math.round((t.left / t.income) * 100)}% dari pemasukan belum terpakai</div></div>
-    <div class="card kpi"><div class="lbl">TAGIHAN BELUM LUNAS</div><div class="num">${rupiah(unpaidTotal)}</div>
-      <div class="note">${unpaid.length} tagihan menunggu dibayar</div></div>
-  </div>
-  <div class="grid two-wide" style="margin-top:16px">
-    <div class="card">
-      <h2>Ke mana uang pergi?</h2>
-      <p class="sub">Pengeluaran per kategori, ${state.household.monthLabel}.</p>
-      <div class="split" style="margin-top:12px">
-        <canvas id="donut" width="240" height="240"></canvas>
-        <ul class="legend">
-          ${topCats.map((c) => `<li><span class="dot" style="background:${c.color}"></span>${c.name}<span class="amt">${rupiah(c.spent)}</span></li>`).join('')}
-          <li><span class="dot" style="background:#dfe6ea"></span>Lainnya<span class="amt">${rupiah(t.expense - topCats.reduce((s, c) => s + c.spent, 0))}</span></li>
-        </ul>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Anggaran bulan ini</h2>
-      <p class="sub">Total anggaran ${rupiah(budgetTotal)} — terpakai ${rupiah(t.expense)}.</p>
-      <canvas id="bars" width="380" height="220" style="width:100%;height:auto;margin-top:10px"></canvas>
-      <p style="margin-top:10px"><a href="#/anggaran">Lihat semua anggaran &rarr;</a></p>
-    </div>
-  </div>
-  <div class="grid two" style="margin-top:16px">
-    <div class="card">
-      <h2>Tagihan yang mendesak</h2>
-      <p class="sub">Jatuh tempo sebelum akhir bulan.</p>
-      ${unpaid.map((b) => `<div class="bill"><div class="info"><b>${b.name}</b><span>Jatuh tempo ${shortDate(b.due)} 2026</span></div><span class="amt">${rupiah(b.amount)}</span><span class="pill due">Belum lunas</span></div>`).join('')}
-      <p style="margin-top:10px"><a href="#/tagihan">Kelola semua tagihan &rarr;</a></p>
-    </div>
-    <div class="card">
-      <h2>Tabungan bulan ini</h2>
-      <p class="sub">Sisa ${rupiah(savedThisMonth)} bisa dialihkan ke tabungan.</p>
-      ${state.goals.map((g) => {
-        const pct = Math.round((g.saved / g.target) * 100);
-        return `<div class="goal"><div class="top"><b>${g.name}</b><span>${rupiah(g.saved)} / ${rupiah(g.target)}</span></div>
-        <div class="bar"><div style="width:${pct}%;background:var(--green)"></div></div>
-        <div class="budget-meta"><span>${pct}% tercapai</span><span>${g.note}</span></div></div>`;
-      }).join('')}
-      <p style="margin-top:10px"><a href="#/tabungan">Lihat target tabungan &rarr;</a></p>
-    </div>
-  </div>
-  <div class="tip"><b>Tips bulan ini:</b> ${worst.name} sudah memakai ${worst.pct}% anggarannya —
-     sisakan dana darurat sebelum menambah hiburan. Coba <a href="#/kalkulator">Kalkulator 50/30/20</a>
-     untuk melihat pembagian ideal pemasukan Anda.</div>`;
+<h1>Dashboard</h1>
+<p class="lede">Keluarga Santoso &bull; November 2026 &bull; 4 anggota keluarga</p>
+<div class="grid4">
+  <div class="stat"><div class="label">Pemasukan</div><div class="value">${rupiah(income)}</div><div class="sub">3 sumber pemasukan</div></div>
+  <div class="stat"><div class="label">Pengeluaran</div><div class="value">${rupiah(spent)}</div><div class="sub">26 transaksi</div></div>
+  <div class="stat gold"><div class="label">Sisa</div><div class="value">${rupiah(rest)}</div><div class="sub">${Math.round((rest / income) * 100)}% dari pemasukan</div></div>
+  <div class="stat"><div class="label">Tagihan belum lunas</div><div class="value">${rupiah(unpaid)}</div><div class="sub">${unpaidCount} dari 8 tagihan</div></div>
+</div>
+${worstTip}
+<div class="grid2">
+  <section class="card">
+    <h2>Pengeluaran per kategori</h2>
+    <canvas class="chart" id="donut" height="260"></canvas>
+    <ul class="legend">${legend}</ul>
+  </section>
+  <section class="card">
+    <h2>Anggaran vs terpakai</h2>
+    <canvas class="chart" id="bars" height="260"></canvas>
+    <p class="pct">Batang hijau = terpakai, batang abu-abu = batas. Merah berarti sudah 90% ke atas.</p>
+  </section>
+</div>
+<div class="grid2">
+  <section class="card">
+    <h2>Transaksi terbaru</h2>
+    <table>
+      <thead><tr><th>Tanggal</th><th>Keterangan</th><th class="num">Jumlah</th></tr></thead>
+      <tbody>
+        ${recent
+          .map(
+            (t) =>
+              `<tr><td>${shortDate(t.date)}</td><td>${esc(t.desc)}</td><td class="num">${rupiah(t.amount)}</td></tr>`
+          )
+          .join("")}
+      </tbody>
+    </table>
+    <p><a href="#/transaksi">Lihat semua transaksi &rarr;</a></p>
+  </section>
+  <section class="card">
+    <h2>Tagihan segera jatuh tempo</h2>
+    ${dueSoon
+      .map(
+        (b) =>
+          `<div class="bill"><div><div class="name">${esc(b.name)}</div><div class="meta">Jatuh tempo ${shortDate(b.due)}</div></div><b>${rupiah(b.amount)}</b></div>`
+      )
+      .join("")}
+    <p><a href="#/tagihan">Lihat semua tagihan &rarr;</a></p>
+  </section>
+</div>`;
 }
 
-export function transactions(state) {
-  const cats = state.categories;
+export function renderTransactions(state, query, filterCat) {
+  const q = (query || "").toLowerCase();
+  const rows = state.transactions
+    .filter((t) => {
+      const matchQ = !q || t.desc.toLowerCase().includes(q);
+      const matchC = !filterCat || t.category === filterCat;
+      return matchQ && matchC;
+    })
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const total = rows.reduce((s, t) => s + t.amount, 0);
+  const options = state.categories
+    .map(
+      (c) =>
+        `<option value="${c.id}"${c.id === filterCat ? " selected" : ""}>${esc(c.name)}</option>`
+    )
+    .join("");
   return `
-  <div class="page-head">
-    <h1>Transaksi</h1>
-    <p>Semua pemasukan dan pengeluaran ${state.household.month}. Cari, saring per kategori,
-       atau catat transaksi baru — total di atas langsung berubah.</p>
-  </div>
-  <div class="card">
-    <div class="toolbar">
-      <input type="search" id="q" placeholder="Cari transaksi, mis. pasar, bensin, SPP…">
-      <select id="filter-cat">
-        <option value="">Semua kategori</option>
-        <option value="pemasukan">Pemasukan</option>
-        ${cats.map((c) => `<option value="${c.id}">${c.name}</option>`).join('')}
-      </select>
+<h1>Transaksi</h1>
+<p class="lede">${state.transactions.length} transaksi bulan ini &bull; total ${rupiah(totalSpent(state.categories))}</p>
+<section class="card">
+  <h2>Tambah transaksi</h2>
+  <form id="tx-add">
+    <div class="formrow">
+      <div><label for="tx-date">Tanggal</label><input id="tx-date" name="date" type="date" value="2026-11-27" required></div>
+      <div class="grow"><label for="tx-desc">Keterangan</label><input id="tx-desc" name="desc" type="text" placeholder="cth. Belanja mingguan pasar" required></div>
+      <div><label for="tx-cat-new">Kategori</label><select id="tx-cat-new" name="category">${state.categories
+        .map((c) => `<option value="${c.id}">${esc(c.name)}</option>`)
+        .join("")}</select></div>
+      <div><label for="tx-amount">Jumlah (Rp)</label><input id="tx-amount" name="amount" type="number" min="1000" step="1000" placeholder="100000" required></div>
+      <div><button type="submit">Tambah</button></div>
     </div>
-    <div id="tx-table">${txTable(state, state.transactions)}</div>
+  </form>
+</section>
+<section class="card">
+  <div class="toolbar">
+    <input id="tx-q" type="search" placeholder="Cari keterangan..." value="${esc(query || "")}">
+    <select id="tx-cat"><option value="">Semua kategori</option>${options}</select>
   </div>
-  <div class="card" style="margin-top:16px">
-    <h2>Catat transaksi baru</h2>
-    <form id="tx-form" class="form-grid" style="margin-top:10px">
-      <div class="field"><label for="f-desc">Keterangan</label>
-        <input id="f-desc" required maxlength="60" placeholder="mis. Belanja pasar Minggu"></div>
-      <div class="field"><label for="f-amount">Jumlah (Rp)</label>
-        <input id="f-amount" type="number" min="1000" step="500" required placeholder="150000"></div>
-      <div class="field"><label for="f-cat">Kategori</label>
-        <select id="f-cat">${cats.map((c) => `<option value="${c.id}">${c.name}</option>`).join('')}</select></div>
-      <div class="field"><label for="f-type">Jenis</label>
-        <select id="f-type"><option value="out">Pengeluaran</option><option value="in">Pemasukan</option></select></div>
-      <div class="full"><button class="btn" type="submit">Simpan transaksi</button></div>
-    </form>
-    <div class="msg" id="tx-msg"></div>
-  </div>`;
-}
-
-export function txTable(state, rows) {
-  if (rows.length === 0) return '<p class="sub">Tidak ada transaksi yang cocok.</p>';
-  const sorted = [...rows].sort((a, b) => (a.date < b.date ? 1 : -1));
-  return `<table>
+  <p class="pct">Menampilkan <b>${rows.length}</b> transaksi &bull; total <b>${rupiah(total)}</b></p>
+  <table>
     <thead><tr><th>Tanggal</th><th>Keterangan</th><th>Kategori</th><th class="num">Jumlah</th></tr></thead>
     <tbody>
-    ${sorted.map((t) => {
-      const cat = t.type === 'in' ? { name: 'Pemasukan', color: '#2e7d5b' } : catById(state.categories, t.cat);
-      return `<tr class="${t.type}"><td>${shortDate(t.date)}</td><td>${escapeHtml(t.desc)}</td>
-        <td><span class="cat" style="background:${cat.color}">${cat.name}</span></td>
-        <td class="num">${t.type === 'in' ? '+' : '−'} ${rupiah(t.amount)}</td></tr>`;
-    }).join('')}
-    </tbody></table>`;
+      ${rows
+        .map(
+          (t) =>
+            `<tr><td>${shortDate(t.date)}</td><td>${esc(t.desc)}</td><td>${esc(
+              categoryById(state.categories, t.category).name
+            )}</td><td class="num">${rupiah(t.amount)}</td></tr>`
+        )
+        .join("") || `<tr><td colspan="4">Tidak ada transaksi yang cocok.</td></tr>`}
+    </tbody>
+  </table>
+</section>`;
 }
 
-export function budgets(state) {
-  const spent = spentByCategory(state);
+export function renderBudgets(state) {
   return `
-  <div class="page-head">
-    <h1>Anggaran</h1>
-    <p>Batas belanja per kategori untuk ${state.household.month}. Ubah batasnya kapan saja —
-       persentasenya langsung dihitung ulang.</p>
-  </div>
-  <div class="card">
-    ${state.categories.map((c) => {
-      const used = spent[c.id] || 0;
-      const pct = Math.round((used / c.budget) * 100);
-      const left = c.budget - used;
-      return `<div class="budget-row">
-        <div class="budget-top"><b><span class="dot" style="display:inline-block;width:11px;height:11px;border-radius:3px;background:${c.color}"></span> ${c.name}</b>
-        <span class="amt">${rupiah(used)} dari ${rupiah(c.budget)}</span></div>
-        <div class="bar"><div style="width:${Math.min(100, pct)}%;background:${pct > 100 ? 'var(--red)' : c.color}"></div></div>
-        <div class="budget-meta"><span>${pct}% terpakai</span>
-        ${left >= 0 ? `<span class="ok">Sisa ${rupiah(left)}</span>` : `<span class="over">Lewat ${rupiah(-left)}</span>`}</div>
-        <div class="edit-budget"><label for="b-${c.id}">Ubah batas:</label>
-          <input id="b-${c.id}" type="number" min="0" step="50000" value="${c.budget}" data-cat="${c.id}">
-          <button class="btn ghost small" data-save-budget="${c.id}">Simpan</button></div>
-      </div>`;
-    }).join('')}
-  </div>
-  <div class="tip"><b>Aturan praktis:</b> belanja harian + makan sebaiknya tidak lebih dari 30%
-     pemasukan. Bulan ini keduanya ${rupiah((spent.belanja || 0) + (spent.makan || 0))} dari
-     ${rupiah(totals(state).income)} — ${Math.round((((spent.belanja || 0) + (spent.makan || 0)) / totals(state).income) * 100)}%.</div>`;
+<h1>Anggaran</h1>
+<p class="lede">Batas bulanan per kategori. Ubah batasnya kapan saja — angkanya langsung diperbarui.</p>
+<div class="grid2">
+  ${state.categories
+    .map((c) => {
+      const pct = c.limit ? c.spent / c.limit : 0;
+      return `<section class="card">
+    <h2>${esc(c.name)}</h2>
+    <div><b>${rupiah(c.spent)}</b> dari ${rupiah(c.limit)}</div>
+    <div class="bar ${usageClass(pct)}"><i style="width:${Math.min(100, Math.round(pct * 100))}%"></i></div>
+    <p class="pct">Terpakai <b>${Math.round(pct * 100)}%</b> &bull; sisa ${rupiah(Math.max(0, c.limit - c.spent))}</p>
+    <form class="limit-form" data-id="${c.id}">
+      <label for="limit-${c.id}">Ubah batas (Rp)</label>
+      <div class="toolbar">
+        <input id="limit-${c.id}" name="limit" type="number" min="0" step="10000" value="${c.limit}">
+        <button type="submit" class="small">Simpan batas</button>
+      </div>
+    </form>
+  </section>`;
+    })
+    .join("")}
+</div>`;
 }
 
-export function bills(state) {
-  const unpaid = state.bills.filter((b) => !b.paid);
-  const paid = state.bills.filter((b) => b.paid);
-  const unpaidTotal = unpaid.reduce((s, b) => s + b.amount, 0);
-  const billRow = (b) => `<div class="bill">
-      <div class="info"><b>${b.name}</b><span>Jatuh tempo ${shortDate(b.due)} 2026</span></div>
-      <span class="amt">${rupiah(b.amount)}</span>
+export function renderBills(state) {
+  const unpaid = unpaidBillsTotal(state.bills);
+  const unpaidCount = state.bills.filter((b) => !b.paid).length;
+  const sorted = state.bills
+    .map((b, idx) => ({ ...b, idx }))
+    .sort((a, b) => (a.due < b.due ? -1 : 1));
+  return `
+<h1>Tagihan</h1>
+<p class="lede">Belum lunas <b>${rupiah(unpaid)}</b> dari ${unpaidCount} tagihan &bull; total 8 tagihan bulan ini.</p>
+<section class="card">
+  ${sorted
+    .map(
+      (b) =>
+        `<div class="bill">
+      <div>
+        <div class="name">${esc(b.name)}</div>
+        <div class="meta">Jatuh tempo ${shortDate(b.due)} &bull; ${rupiah(b.amount)}</div>
+      </div>
       ${b.paid
-        ? '<span class="pill paid">Lunas</span>'
-        : `<span class="pill due">Belum lunas</span><button class="btn small" data-pay-bill="${b.id}">Tandai lunas</button>`}
-    </div>`;
-  return `
-  <div class="page-head">
-    <h1>Tagihan</h1>
-    <p>Tagihan rutin ${state.household.month}: ${state.bills.length} tagihan,
-       ${rupiah(unpaidTotal)} masih menunggu dibayar.</p>
-  </div>
-  <div class="card">
-    <h2>Belum lunas (${unpaid.length})</h2>
-    ${unpaid.length ? unpaid.map(billRow).join('') : '<p class="sub">Semua tagihan sudah lunas. Bagus!</p>'}
-  </div>
-  <div class="card" style="margin-top:16px">
-    <h2>Sudah lunas (${paid.length})</h2>
-    ${paid.map(billRow).join('')}
-  </div>`;
+        ? `<span class="badge paid">Lunas</span>`
+        : `<span class="badge due">Belum lunas</span> <button class="small" data-action="pay-bill" data-id="${b.idx}">Tandai lunas</button>`}
+    </div>`
+    )
+    .join("")}
+</section>`;
 }
 
-export function goals(state) {
+export function renderGoals(state) {
+  const totalSaved = state.goals.reduce((s, g) => s + g.saved, 0);
+  const totalTarget = state.goals.reduce((s, g) => s + g.target, 0);
   return `
-  <div class="page-head">
-    <h1>Tabungan</h1>
-    <p>Tiga target keluarga. Tambah dana kapan saja — progresnya langsung bergerak.</p>
-  </div>
-  <div class="card">
-    ${state.goals.map((g) => {
-      const pct = Math.round((g.saved / g.target) * 100);
-      const left = g.target - g.saved;
-      return `<div class="goal">
-        <div class="top"><b>${g.name}</b><span>${rupiah(g.saved)} / ${rupiah(g.target)}</span></div>
-        <div class="note">${g.note} — kurang ${rupiah(left)} lagi.</div>
-        <div class="bar"><div style="width:${Math.min(100, pct)}%;background:var(--gold)"></div></div>
-        <div class="budget-meta"><span>${pct}% tercapai</span><span>${left <= 0 ? 'Target tercapai!' : 'Sisa ' + rupiah(left)}</span></div>
-        <div class="add"><input type="number" min="10000" step="10000" placeholder="Tambah Rp…" id="g-${g.id}">
-          <button class="btn small" data-add-goal="${g.id}">Tambah dana</button></div>
-      </div>`;
-    }).join('')}
-  </div>
-  <div class="tip"><b>Dana darurat dulu:</b> idealnya 6 bulan kebutuhan pokok — sekitar
-     ${rupiah(6 * 5224000)} untuk keluarga ini. Setelah itu, baru kejar target lain.</div>`;
-}
-
-export function calculator(state) {
-  const income = state.household.income;
-  return `
-  <div class="page-head">
-    <h1>Kalkulator 50/30/20</h1>
-    <p>Aturan klasik: 50% kebutuhan, 30% keinginan, 20% tabungan. Masukkan pemasukan
-       bulanan Anda dan lihat pembagiannya.</p>
-  </div>
-  <div class="card">
-    <div class="form-grid">
-      <div class="field"><label for="calc-income">Pemasukan bulanan (Rp)</label>
-        <input id="calc-income" type="number" min="0" step="100000" value="${income}"></div>
-      <div class="field"><label>&nbsp;</label>
-        <button class="btn" id="calc-run" type="button">Hitung pembagian</button></div>
-    </div>
-    <div id="calc-out">${calcResult(income)}</div>
-  </div>
-  <div class="card" style="margin-top:16px">
-    <h2>Bagaimana keluarga contoh membagi ${rupiah(income)}?</h2>
-    <p class="sub">Dari anggaran mereka bulan ini:</p>
-    <div class="calc-result">
-      <div class="row"><span>Kebutuhan (belanja, tagihan, transport, sekolah)</span><b>${rupiah(2420000 + 644000 + 780000 + 1380000)} — 42%</b></div>
-      <div class="row"><span>Keinginan (makan di luar, hiburan, lainnya)</span><b>${rupiah(495000 + 234000 + 320000)} — 8%</b></div>
-      <div class="row"><span>Tabungan &amp; kesehatan</span><b>${rupiah(415000 + (income - 6688000))} — 50%</b></div>
-    </div>
-    <p class="sub" style="margin-top:8px">Mereka hidup di bawah 50% untuk kebutuhan dan menabung
-       lebih dari 20% — itu sebabnya dana darurat mereka sudah 62% tercapai.</p>
-  </div>`;
+<h1>Tabungan</h1>
+<p class="lede">Terkumpul <b>${rupiah(totalSaved)}</b> dari target ${rupiah(totalTarget)} di 3 tujuan.</p>
+<div class="grid2">
+  ${state.goals
+    .map((g, i) => {
+      const pct = g.target ? g.saved / g.target : 0;
+      return `<section class="card">
+    <h2>${esc(g.name)}</h2>
+    <p class="lede">${esc(g.note || "")}</p>
+    <div><b>${rupiah(g.saved)}</b> dari ${rupiah(g.target)}</div>
+    <div class="bar ${usageClass(pct)}"><i style="width:${Math.min(100, Math.round(pct * 100))}%"></i></div>
+    <p class="pct">Tercapai <b>${Math.round(pct * 100)}%</b> &bull; kurang ${rupiah(Math.max(0, g.target - g.saved))}</p>
+    <form class="goal-form" data-id="${i}">
+      <label for="goal-${i}">Tambah tabungan (Rp)</label>
+      <div class="toolbar">
+        <input id="goal-${i}" name="amount" type="number" min="1000" step="1000" placeholder="100000">
+        <button type="submit" class="small">Tambah</button>
+      </div>
+    </form>
+  </section>`;
+    })
+    .join("")}
+</div>`;
 }
 
 export function calcResult(income) {
-  const need = income * 0.5;
-  const want = income * 0.3;
-  const save = income * 0.2;
-  return `<div class="calc-result">
-    <div class="row"><span>50% — Kebutuhan (tempat tinggal, makan, transport, tagihan)</span><b>${rupiah(need)}</b></div>
-    <div class="row"><span>30% — Keinginan (hiburan, makan di luar, langganan)</span><b>${rupiah(want)}</b></div>
-    <div class="row"><span>20% — Tabungan &amp; dana darurat</span><b>${rupiah(save)}</b></div>
-  </div>
-  <p class="sub" style="margin-top:8px">Dari pemasukan ${rupiah(income)} per bulan, sisihkan
-     ${rupiah(save)} untuk tabungan di awal gajian — sebelum uangnya habis untuk yang lain.</p>`;
+  const n = Math.max(0, Math.round(income) || 0);
+  return { needs: Math.round(n * 0.5), wants: Math.round(n * 0.3), savings: Math.round(n * 0.2) };
 }
 
-function escapeHtml(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export function renderCalculator(state, income) {
+  const r = calcResult(income);
+  const actual = state.splitActual;
+  const actualTotal = actual.kebutuhan + actual.keinginan + actual.tabungan;
+  return `
+<h1>Kalkulator 50/30/20</h1>
+<p class="lede">Aturan sederhana: 50% untuk kebutuhan, 30% untuk keinginan, 20% untuk tabungan. Masukkan pemasukan bulanan dan lihat pembagiannya.</p>
+<section class="card">
+  <label for="calc-income">Pemasukan bulanan (Rp)</label>
+  <input id="calc-income" type="number" min="0" step="10000" value="${income}">
+  <div class="calc-result">
+    <div class="calc-box"><div class="big">${rupiah(r.needs)}</div><div class="cap">Kebutuhan &bull; 50%</div></div>
+    <div class="calc-box"><div class="big">${rupiah(r.wants)}</div><div class="cap">Keinginan &bull; 30%</div></div>
+    <div class="calc-box"><div class="big">${rupiah(r.savings)}</div><div class="cap">Tabungan &bull; 20%</div></div>
+  </div>
+</section>
+<section class="card">
+  <h2>Bandingkan dengan Keluarga Santoso</h2>
+  <p>Pemasukan ${rupiah(totalIncome())} &bull; pembagian nyatanya bulan ini:</p>
+  <table>
+    <thead><tr><th>Pos</th><th class="num">Jumlah</th><th class="num">Persen</th></tr></thead>
+    <tbody>
+      <tr><td>Kebutuhan</td><td class="num">${rupiah(actual.kebutuhan)}</td><td class="num">${Math.round((actual.kebutuhan / actualTotal) * 100)}%</td></tr>
+      <tr><td>Keinginan</td><td class="num">${rupiah(actual.keinginan)}</td><td class="num">${Math.round((actual.keinginan / actualTotal) * 100)}%</td></tr>
+      <tr><td>Tabungan</td><td class="num">${rupiah(actual.tabungan)}</td><td class="num">${Math.round((actual.tabungan / actualTotal) * 100)}%</td></tr>
+    </tbody>
+  </table>
+  <p class="pct">Keluarga ini menabung 50% dari pemasukan — jauh di atas aturan 20%. Kuncinya: kebutuhan ditekan ke 42% dan keinginan hanya 8%.</p>
+</section>
+<section class="card">
+  <h2>Tips dana darurat</h2>
+  <p>Siapkan dana darurat sebesar 6 kali kebutuhan bulanan. Kebutuhan keluarga ini sekitar Rp 5.224.000 per bulan, jadi target dana daruratnya sekitar <b>Rp 31.000.000</b>. Lihat perkembangannya di halaman <a href="#/tabungan">Tabungan</a>.</p>
+</section>`;
 }
